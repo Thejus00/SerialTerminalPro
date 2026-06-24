@@ -1,0 +1,42 @@
+[
+  {
+    "Name": "Wakeup Sequence",
+    "Packets": [
+      {
+        "Data": "01",
+        "DelayMs": 100
+      },
+      {
+        "Data": "02 46 AB",
+        "DelayMs": 50
+      }
+    ],
+    "IsRepetitive": false
+  },
+  {
+    "Name": "Heartbeat (1s)",
+    "Packets": [
+      {
+        "Data": "AA BB",
+        "DelayMs": 0
+      }
+    ],
+    "IsRepetitive": true,
+    "IntervalMs": 1000
+  },
+  {
+    "Name": "Heartbeat (2s)",
+    "Packets": [
+      {
+        "Data": "AA",
+        "DelayMs": 50
+      },
+      {
+        "Data": "AA 81",
+        "DelayMs": 0
+      }
+    ],
+    "IsRepetitive": true,
+    "IntervalMs": 2000
+  }
+]

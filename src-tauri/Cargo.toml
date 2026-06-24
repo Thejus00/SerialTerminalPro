@@ -1,0 +1,54 @@
+[package]
+name = "stp"
+version = "0.1.0"
+description = "Serial Terminal Pro"
+authors = ["Avijit Naskar"]
+edition = "2024"
+
+[lib]
+name = "stp_lib"
+crate-type = ["staticlib", "rlib"] # "cdylib"
+
+[build-dependencies]
+tauri-build = { version = "2.5", default-features = false, features = [] }
+tauri-plugin-dialog = "2.6"
+
+[dependencies]
+tauri = { version = "2.10", default-features = false, features = ["wry"] }
+tauri-plugin-opener = { version = "2.5", default-features = false, features = [] }
+serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1.0", default-features = false, features = [] }
+tauri-plugin-dialog = "2"
+thiserror = { version = "2.0", default-features = false, features = [] }
+#bincode-next = { version = "2.0", default-features = false, features = ["derive", "std"] }
+serialport = { version = "4.6.1", default-features = false, features = ["usbportinfo-interface"] }
+crossbeam-channel = { version = "0.5", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+once_cell = { version = "1.21.3", default-features = false, features = ["std"] }
+log = { version = "0.4.29", default-features = false, features = [] }
+
+
+
+[profile.dev]
+opt-level = 0
+debug = true
+strip = "none"
+debug-assertions = true
+overflow-checks = true
+lto = false
+panic = 'unwind'
+incremental = true
+codegen-units = 64
+rpath = false
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = true
+debug-assertions = false
+overflow-checks = false
+lto = true
+panic = 'abort'
+incremental = false
+codegen-units = 1
+rpath = true
