@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@plugin "daisyui";
+@plugin "@tailwindcss/forms";
+@plugin "daisyui/theme" {
+  name: "s422dark";
+  default: true;
+  color-scheme: dark;
+  --color-base-100: #0a0e17;
+  --color-base-200: #0f1420;
+  --color-base-300: #161c2c;
+  --color-primary: #4f8cff;
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-error: #ef4444;
+}

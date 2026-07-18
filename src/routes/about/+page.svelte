@@ -1,0 +1,1 @@
+<div class="p-6 font-mono text-base-content/50">Dashboard — coming soon</div>
