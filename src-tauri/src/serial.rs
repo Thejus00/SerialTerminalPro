@@ -1,5 +1,6 @@
 use crate::app::{AsyncCmd, Direction, LoggerCmd, GLOBAL_STATE};
 use chrono::Local;
+use crossbeam_channel::bounded;
 use serde::{Deserialize, Serialize};
 use serialport::available_ports;
 use std::fs::OpenOptions;
@@ -21,66 +22,98 @@ pub fn refresh_ports() -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn connect(config: SerialConfig) {
+pub fn connect(config: SerialConfig) -> Result<(), String> {
+    // A one-shot channel so we can wait for the background thread to
+    // actually attempt opening the port and tell us whether it worked,
+    // instead of assuming success the moment the command is queued.
+    let (resp_tx, resp_rx) = bounded(1);
+
     if let Ok(state) = GLOBAL_STATE.read() {
         state
             .command_tx
-            .send(AsyncCmd::Connect(config))
-            .expect("error while connecting to serial port");
+            .send(AsyncCmd::Connect(config, resp_tx))
+            .map_err(|e| format!("Failed to queue connect command: {}", e))?;
+    } else {
+        return Err("Failed to acquire application state".to_string());
     }
-}
-#[tauri::command]
-pub fn disconnect() {
-    if let Ok(state) = GLOBAL_STATE.read() {
-        state
-            .command_tx
-            .send(AsyncCmd::Disconnect)
-            .expect("error while disconnecting serial port");
-    }
-}
-#[tauri::command]
-pub fn send_data(data: Vec<u8>) {
-    if let Ok(state) = GLOBAL_STATE.read() {
-        state
-            .command_tx
-            .send(AsyncCmd::SendRaw(data))
-            .expect("error while sending data");
+
+    match resp_rx.recv_timeout(Duration::from_secs(3)) {
+        Ok(result) => result,
+        Err(_) => Err("Connection attempt timed out".to_string()),
     }
 }
 
 #[tauri::command]
-pub fn start_log() {
-    let log_rx = GLOBAL_STATE.read().unwrap().log_rx.clone();
+pub fn disconnect() -> Result<(), String> {
+    if let Ok(state) = GLOBAL_STATE.read() {
+        state
+            .command_tx
+            .send(AsyncCmd::Disconnect)
+            .map_err(|e| format!("Error while disconnecting serial port: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn send_data(data: Vec<u8>) -> Result<(), String> {
+    if let Ok(state) = GLOBAL_STATE.read() {
+        state
+            .command_tx
+            .send(AsyncCmd::SendRaw(data))
+            .map_err(|e| format!("Error while sending data: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn start_log() -> Result<(), String> {
+    let log_rx = GLOBAL_STATE
+        .read()
+        .map_err(|e| format!("Failed to acquire application state: {}", e))?
+        .log_rx
+        .clone();
     let filename = format!("session_{}.log", Local::now().format("%Y%m%d_%H%M%S"));
     let mut file = OpenOptions::new()
         .append(true)
         .create(true)
         .open(&filename)
-        .expect("Could not open log file");
+        .map_err(|e| format!("Could not open log file: {}", e))?;
 
     thread::spawn(move || {
         'outer: loop {
             while let Ok(cmd) = log_rx.recv_timeout(Duration::from_millis(100)) {
                 match cmd {
                     LoggerCmd::DataLog(data) => {
-                        let data = serde_json::to_string(&data).unwrap();
-                        file.write_all(data.as_bytes()).unwrap();
+                        if let Ok(json) = serde_json::to_string(&data) {
+                            if let Err(e) = file.write_all(json.as_bytes()) {
+                                log::error!("Failed to write log entry: {:?}", e);
+                            }
+                        }
                     }
                     LoggerCmd::Terminate => {
-                        file.flush().unwrap();
+                        if let Err(e) = file.flush() {
+                            log::error!("Failed to flush log file: {:?}", e);
+                        }
                         break 'outer;
                     }
                 }
             }
         }
     });
+
+    Ok(())
 }
+
 #[tauri::command]
-pub fn stop_log() {
-    let log_tx = GLOBAL_STATE.read().unwrap().log_tx.clone();
-    if let Err(e) = log_tx.send(LoggerCmd::Terminate) {
-        log::error!("Error while stopping log: {}", e);
-    }
+pub fn stop_log() -> Result<(), String> {
+    let log_tx = GLOBAL_STATE
+        .read()
+        .map_err(|e| format!("Failed to acquire application state: {}", e))?
+        .log_tx
+        .clone();
+    log_tx
+        .send(LoggerCmd::Terminate)
+        .map_err(|e| format!("Error while stopping log: {}", e))
 }
 
 #[derive(Serialize, Clone)]

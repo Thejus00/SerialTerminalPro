@@ -36,8 +36,13 @@ impl AppState {
         }
     }
 }
+
 pub enum AsyncCmd {
-    Connect(SerialConfig),
+    // Connect now carries a one-shot response channel so the caller
+    // (serial::connect) can wait for and report a real success/failure
+    // result, instead of the background thread silently panicking on
+    // a bad port.
+    Connect(SerialConfig, Sender<Result<(), String>>),
     Disconnect,
     SendRaw(Vec<u8>),
     Terminate,
@@ -86,20 +91,33 @@ pub fn init_app() {
                     match cmd {
                         AsyncCmd::SendRaw(data) => {
                             if let Some(ref mut conn) = conn {
-                                conn.write_all(&data).expect("Failed to write data");
-                                store_log(&data, Direction::Tx);
+                                if let Err(e) = conn.write_all(&data) {
+                                    log::error!("Failed to write data: {:?}", e);
+                                } else {
+                                    store_log(&data, Direction::Tx);
+                                }
                             }
                         }
                         AsyncCmd::Terminate => {
                             break 'outer;
                         }
-                        AsyncCmd::Connect(config) => {
-                            conn = Some(
-                                serialport::new(&config.port, config.baud_rate)
-                                    .timeout(Duration::from_millis(10))
-                                    .open()
-                                    .expect("Failed to open port"),
-                            );
+                        AsyncCmd::Connect(config, resp_tx) => {
+                            match serialport::new(&config.port, config.baud_rate)
+                                .timeout(Duration::from_millis(10))
+                                .open()
+                            {
+                                Ok(port) => {
+                                    conn = Some(port);
+                                    let _ = resp_tx.send(Ok(()));
+                                }
+                                Err(e) => {
+                                    log::error!("Failed to open port: {:?}", e);
+                                    let _ = resp_tx.send(Err(format!(
+                                        "Failed to open port: {}",
+                                        e
+                                    )));
+                                }
+                            }
                         }
                         AsyncCmd::Disconnect => {
                             conn = None;

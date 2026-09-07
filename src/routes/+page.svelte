@@ -1,93 +1,116 @@
 <script>
-  const recentSessions = [
-    { port: 'COM3', label: 'USB Serial', baud: 115200, date: '2023-10-27' },
-    { port: 'ttyUSB0', label: 'Linux Dev', baud: 9600, date: '2023-10-25' },
-    { port: 'COM1', label: 'Internal', baud: 57600, date: '2023-10-20' },
-  ];
+  import { goto } from '$app/navigation';
+  import { invoke } from '@tauri-apps/api/core';
+  import { IsConnected, SerialPortConfig, RecentPackets } from '$lib/store.js';
+
+  async function connectAndGo() {
+    // Home doesn't own the connection form — Configuration does.
+    // If a port is already selected (persisted from a previous session),
+    // reuse it; otherwise send the user to Configuration to pick one.
+    if (!$SerialPortConfig.port) {
+      goto('/configuration');
+      return;
+    }
+    await invoke('connect', { config: $SerialPortConfig });
+    $IsConnected = true;
+  }
+
+  function loadLastSession() {
+    goto('/configuration');
+  }
 </script>
 
 <div class="p-6 space-y-6 font-sans">
   <!-- Status card -->
   <div class="card bg-base-200 border border-base-300 p-6">
-    <div class="badge badge-error gap-2 mb-3">
+    <div class="badge {$IsConnected ? 'badge-success' : 'badge-error'} gap-2 mb-3">
       <span class="w-2 h-2 rounded-full bg-current"></span>
-      SYSTEM DISCONNECTED
+      {$IsConnected ? `CONNECTED: ${$SerialPortConfig.port}` : 'SYSTEM DISCONNECTED'}
     </div>
-    <h2 class="text-xl font-bold mb-2 text-white">Port Access Required</h2>
+    <h2 class="text-xl font-bold mb-2 text-white">
+      {$IsConnected ? 'Terminal Active' : 'Port Access Required'}
+    </h2>
     <p class="text-slate-400 mb-4 max-w-md">
-      S422 Terminal is standing by. Establish a serial connection to
-      start monitoring data streams or load a previous configuration
-      to resume your workflow.
+      {#if $IsConnected}
+        Connected to {$SerialPortConfig.port} at {$SerialPortConfig.baud_rate} baud.
+        Head to Communication to view live data.
+      {:else}
+        S422 Terminal is standing by. Establish a serial connection to
+        start monitoring data streams or load a previous configuration
+        to resume your workflow.
+      {/if}
     </p>
     <div class="flex gap-3">
-      <button class="btn btn-primary">Connect</button>
-      <button class="btn btn-outline text-slate-300">Load Last Session</button>
+      {#if $IsConnected}
+        <a href="/communication" class="btn btn-primary">Go to Communication</a>
+      {:else}
+        <button class="btn btn-primary" onclick={connectAndGo}>Connect</button>
+      {/if}
+      <button class="btn btn-outline text-slate-300" onclick={loadLastSession}>
+        {$SerialPortConfig.port ? `Edit Config (${$SerialPortConfig.port})` : 'Configure a Port'}
+      </button>
     </div>
   </div>
 
-  <div class="grid grid-cols-3 gap-6">
-    <!-- Recent Sessions -->
-    <div class="col-span-2 card bg-base-200 border border-base-300 p-4">
-      <h3 class="font-mono text-sm text-slate-400 mb-3">RECENT SESSIONS</h3>
+  <!-- Recent Packets -->
+  <div class="card bg-base-200 border border-base-300 p-4">
+    <h3 class="font-mono text-sm text-slate-400 mb-3">RECENT PACKETS</h3>
+
+    {#if $RecentPackets.length === 0}
+      <p class="text-slate-600 text-sm text-center py-8">
+        No packets sent yet. Recent frames you transmit will appear here.
+      </p>
+    {:else}
       <table class="table table-sm font-mono">
         <thead>
           <tr class="text-xs text-slate-500">
-            <th>DEVICE/PORT</th><th>BAUD RATE</th><th>DATE</th><th></th>
+            <th>DATA</th><th>LENGTH</th><th>TIMESTAMP</th>
           </tr>
         </thead>
         <tbody>
-          {#each recentSessions as s}
+          {#each $RecentPackets.slice(0, 8) as packet}
             <tr class="hover:bg-base-300">
-              <td class="text-slate-200">{s.port} <span class="text-slate-500">({s.label})</span></td>
-              <td class="text-slate-200">{s.baud}</td>
-              <td class="text-slate-200">{s.date}</td>
-              <td>
-                <button class="btn btn-xs btn-primary">▶</button>
-              </td>
+              <td class="text-slate-200 truncate max-w-xs">{packet.Data}</td>
+              <td class="text-slate-400">{packet.Length}B</td>
+              <td class="text-slate-500">{new Date(packet.Timestamp).toLocaleTimeString()}</td>
             </tr>
           {/each}
         </tbody>
       </table>
-    </div>
-
-    <!-- Port Settings -->
-    <div class="card bg-base-200 border border-base-300 p-4">
-      <h3 class="font-mono text-sm text-slate-400 mb-3">PORT SETTINGS</h3>
-      <label class="label text-xs text-slate-500">BAUD RATE</label>
-      <select class="select select-bordered select-sm w-full mb-3 font-mono text-slate-200">
-        <option>115200</option>
-        <option>9600</option>
-      </select>
-      <label class="label text-xs text-slate-500">FLOW CONTROL</label>
-      <div class="join w-full">
-        <button class="btn btn-sm join-item flex-1 btn-primary">NONE</button>
-        <button class="btn btn-sm join-item flex-1 text-slate-300">RTS/CTS</button>
-      </div>
-    </div>
+      {#if $RecentPackets.length > 8}
+        <p class="text-xs text-slate-600 text-center mt-2">
+          +{$RecentPackets.length - 8} more — see Dashboard for full history
+        </p>
+      {/if}
+    {/if}
   </div>
 
-  <!-- System log -->
+  <!-- Current port settings snapshot -->
   <div class="card bg-base-200 border border-base-300 p-4">
-    <h3 class="font-mono text-sm text-slate-400 mb-2">SYSTEM_INITIALIZATION_LOG</h3>
-    <pre class="font-mono text-xs text-green-400 leading-relaxed">[00:00:01] kernel: Initializing serial drivers...
-[00:00:02] drivers: USB serial bridge detected at port COM3.
-[00:00:02] drivers: UART controller operational.
-[00:00:03] s422: Listening for connection requests...</pre>
-  </div>
-
-  <!-- Stats -->
-  <div class="stats bg-base-200 border border-base-300 w-full">
-    <div class="stat">
-      <div class="stat-title font-mono text-xs text-slate-500">TOTAL SESSIONS</div>
-      <div class="stat-value text-2xl font-mono text-white">1,248</div>
-    </div>
-    <div class="stat">
-      <div class="stat-title font-mono text-xs text-slate-500">LAST DURATION</div>
-      <div class="stat-value text-2xl font-mono text-green-400">02:45:12</div>
-    </div>
-    <div class="stat">
-      <div class="stat-title font-mono text-xs text-slate-500">AVG DATA/SEC</div>
-      <div class="stat-value text-2xl font-mono text-amber-400">4.2 KB</div>
-    </div>
+    <h3 class="font-mono text-sm text-slate-400 mb-3">CURRENT PORT SETTINGS</h3>
+    {#if $SerialPortConfig.port}
+      <div class="grid grid-cols-4 gap-4 text-sm font-mono">
+        <div>
+          <div class="text-slate-500 text-xs">PORT</div>
+          <div class="text-slate-200">{$SerialPortConfig.port}</div>
+        </div>
+        <div>
+          <div class="text-slate-500 text-xs">BAUD</div>
+          <div class="text-slate-200">{$SerialPortConfig.baud_rate}</div>
+        </div>
+        <div>
+          <div class="text-slate-500 text-xs">DATA BITS</div>
+          <div class="text-slate-200">{$SerialPortConfig.data_bits}</div>
+        </div>
+        <div>
+          <div class="text-slate-500 text-xs">PARITY</div>
+          <div class="text-slate-200">{$SerialPortConfig.parity}</div>
+        </div>
+      </div>
+    {:else}
+      <p class="text-slate-600 text-sm">
+        No port configured yet. <a href="/configuration" class="link text-primary">Set one up →</a>
+      </p>
+    {/if}
   </div>
 </div>

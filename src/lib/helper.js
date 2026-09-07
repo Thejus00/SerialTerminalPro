@@ -1,6 +1,12 @@
 // place files you want to import through the `$lib` alias in this folder.
-import {RecentPackets} from "$lib/store.js";
-import {invoke} from "@tauri-apps/api/core";
+import { get } from 'svelte/store';
+import { RecentPackets, IsConnected, RunningMacroIds } from "$lib/store.js";
+import { invoke } from "@tauri-apps/api/core";
+
+// Tracks setInterval IDs for repetitive macros, keyed by macro name.
+// Must live at module scope (not inside a component) so it persists
+// across calls to executeCommands/stopMacro from anywhere in the app.
+const activeIntervals = new Map();
 
 export const addRecentPacket = (hexData) => {
     RecentPackets.update(list => {
@@ -17,7 +23,8 @@ export const addRecentPacket = (hexData) => {
 };
 
 export const removeRecentPacket = (hexData) => {
-}
+    RecentPackets.update(list => list.filter(p => p.Data !== hexData));
+};
 
 function hexStringToBytes(hexStr) {
     // 1. Normalise: trim leading/trailing whitespace
@@ -35,30 +42,50 @@ function hexStringToBytes(hexStr) {
 }
 
 export const sendRaw = async (data) => {
-    invoke("send_data", {data: hexStringToBytes(data)});
+    await invoke("send_data", { data: hexStringToBytes(data) });
+    addRecentPacket(data);
+};
+
+function stopMacro(name) {
+    if (activeIntervals.has(name)) {
+        clearInterval(activeIntervals.get(name));
+        activeIntervals.delete(name);
+    }
+    RunningMacroIds.update((set) => {
+        set.delete(name);
+        return set;
+    });
 }
 
 export const executeCommands = async (cmd) => {
+    if (!get(IsConnected)) return;
 
-    if (!$IsConnected) return;
     // If already running, treat as "Stop" toggle
-    if ($RunningMacroIds.has(cmd.Name)) {
+    if (get(RunningMacroIds).has(cmd.Name)) {
         stopMacro(cmd.Name);
         return;
     }
 
-    $RunningMacroIds.add(cmd.Name);
+    RunningMacroIds.update((set) => {
+        set.add(cmd.Name);
+        return set;
+    });
 
     const runSequence = async () => {
         for (const packet of cmd.Packets) {
-            if (!$RunningMacroIds.has(cmd.Name)) break; // Exit if stopped
-            sendRaw(packet.Data);
+            if (!get(RunningMacroIds).has(cmd.Name)) break; // Exit if stopped
+            await sendRaw(packet.Data);
             if (packet.DelayMs > 0) {
-                await new Promise(res => setTimeout(res, packet.DelayMs));
+                await new Promise((res) => setTimeout(res, packet.DelayMs));
             }
         }
 
-        if (!cmd.IsRepetitive) $RunningMacroIds.delete(cmd.Name);
+        if (!cmd.IsRepetitive) {
+            RunningMacroIds.update((set) => {
+                set.delete(cmd.Name);
+                return set;
+            });
+        }
     };
 
     if (cmd.IsRepetitive) {
@@ -69,11 +96,3 @@ export const executeCommands = async (cmd) => {
         await runSequence();
     }
 };
-
-function stopMacro(name) {
-    if (activeIntervals.has(name)) {
-        clearInterval(activeIntervals.get(name));
-        activeIntervals.delete(name);
-    }
-    $RunningMacroIds.delete(name);
-}
